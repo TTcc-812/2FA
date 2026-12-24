@@ -11,7 +11,7 @@ const localStorage = {
   removeItem: k => storage.delete(k)
 };
 const api = Function('localStorage', source.replace('return { open };',
-  'return { encrypt, decrypt, validate, snapshot, merge, persist, read, selection };') +
+  'return { identify, plainBackup, readPlain, encrypt, decrypt, validate, snapshot, merge, persist, read, selection };') +
   '\nreturn Easy2FABackup;')(localStorage);
 const data = api.snapshot({
   groups: [{id: 'g1', name: '甲'}, {id: 'g2', name: '乙'}],
@@ -106,4 +106,22 @@ test('new devices default to v2 and explicit legacy selection survives reload', 
     }, {getItem: () => saved});
     assert.equal(actual,expected);
   }
+});
+
+test('plain full and partial files round trip without passwords', async () => {
+  for (const backup of [data, { full:false, sections:data.sections.slice(0,1), rows:[data.rows[1]] }]) {
+    const file = api.plainBackup(backup);
+    assert.equal(await api.identify(file), 'plain');
+    assert.deepEqual(api.validate(await api.readPlain(file), Boolean), backup);
+  }
+});
+
+test('detect encrypted files by content and reject malformed input', async () => {
+  const encrypted = await api.encrypt(data, 'test-password');
+  assert.equal(await api.identify(encrypted), 'encrypted');
+  await assert.rejects(api.readPlain(encrypted));
+  await assert.rejects(api.identify(new Blob(['unknown'])));
+  await assert.rejects(api.identify(encrypted.slice(0, 32)));
+  await assert.rejects(api.readPlain(api.plainBackup(data).slice(0, -1)));
+  assert.throws(() => api.validate({ full:true, sections:[], rows:[] }, Boolean));
 });
