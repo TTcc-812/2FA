@@ -3,6 +3,24 @@ const Easy2FABackup = (() => {
   'use strict';
   const encoder = new TextEncoder();
   const header = encoder.encode('Easy2FA1');
+  const plainHeader = encoder.encode('Easy2FAP1\n');
+  function plainBackup(data) {
+    return new Blob([plainHeader, JSON.stringify(data)], { type: 'application/octet-stream' });
+  }
+  async function identify(file) {
+    if (!file || file.size > limit) throw Error('请选择不超过 16 MB 的 .2fa 备份文件');
+    const prefix = new Uint8Array(await file.slice(0, plainHeader.length).arrayBuffer());
+    if (plainHeader.every((v, i) => prefix[i] === v)) return 'plain';
+    if (header.every((v, i) => prefix[i] === v) && file.size >= 52) return 'encrypted';
+    throw Error('文件格式或版本不支持');
+  }
+  async function readPlain(file) {
+    if (await identify(file) !== 'plain') throw Error('请选择普通备份文件');
+    try {
+      const bytes = await file.slice(plainHeader.length).arrayBuffer();
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch (_) { throw Error('普通备份文件损坏，未修改本地数据'); }
+  }
   const limit = 16 * 1024 * 1024;
   async function derive(password, salt) {
     const base = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
@@ -80,7 +98,7 @@ const Easy2FABackup = (() => {
     function match(list, item, prefix) {
       let target = list.find(x => x.id && x.name === item.name);
       if (!target) {
-        const id = list.some(x => x.id === item.id) ? prefix + crypto.randomUUID() : item.id;
+        const id = list.some(x => x.id === item.id) ? prefix + crypto.getRandomValues(new Uint32Array(4)).join('-') : item.id;
         target = { id, name: item.name };
         list.push(target);
       }
@@ -187,7 +205,6 @@ const Easy2FABackup = (() => {
 
   function open(action, ctx) {
     const { root, el, toast, b32decode } = ctx;
-    if (!crypto.subtle) return toast('请通过 HTTPS 或 localhost 使用加密备份', true);
     const restore = action === 'restore';
     const local = snapshot(ctx);
     let before;
@@ -219,20 +236,64 @@ const Easy2FABackup = (() => {
       fields.append(label);
       return input;
     }
-    let file, repeat, selected, incoming, merged, mode;
+    let file, toggle, repeat, selected, incoming, merged, mode, kind;
     if (restore) {
-      hint.textContent = '选择 Easy2FA 加密备份。旧书签链接请使用「批量导入密钥」。';
+      hint.textContent = '选择 .2fa 文件，自动识别普通或加密备份。旧书签请使用「批量导入密钥」。';
       file = field('备份文件', 'file');
       file.accept = '.2fa';
     } else {
       selected = selection(options, local, el, hint);
+      const label = el('label', 'n-check');
+      toggle = el('input');
+      toggle.type = 'checkbox';
+      toggle.checked = false;
+      label.append(toggle, '加密备份');
+      fields.append(label);
     }
+    const note = el('p', 'n-hint');
+    fields.append(note);
     const password = field('备份密码', 'password', restore ? '输入导出时设置的密码' : '至少 12 个字符');
-    if (!restore) {
-      repeat = field('确认密码', 'password', '再次输入备份密码');
-      fields.append(el('p', 'n-hint', '请单独保存密码，忘记后无法恢复。文件仅在本机加密。'));
+    if (!restore) repeat = field('确认密码', 'password', '再次输入备份密码');
+    function setKind(value) {
+      kind = value;
+      const encrypted = kind === 'encrypted';
+      error.hidden = true;
+      for (const input of [password, repeat].filter(Boolean)) {
+        input.value = '';
+        input.disabled = !encrypted;
+        input.parentElement.hidden = !encrypted;
+      }
+      note.hidden = !kind;
+      note.textContent = encrypted
+        ? (restore ? '已识别加密备份，请输入密码。' : '请单独保存密码，忘记后无法恢复。')
+        : (restore ? '已识别普通备份，无需密码。请只恢复可信来源的文件。'
+                   : '普通备份含明文密钥，拿到文件的人可以生成验证码。请妥善保管。');
+      submit.textContent = restore ? (encrypted ? '解密并预览' : '预览备份') : (encrypted ? '加密并下载' : '下载普通备份');
+      submit.disabled = !kind || (encrypted && !crypto.subtle);
+      if (encrypted && !crypto.subtle) {
+        error.textContent = '请通过 HTTPS 或 localhost 使用加密备份';
+        error.hidden = false;
+      }
     }
-    submit.textContent = restore ? '解密并预览' : '加密并下载';
+    if (restore) {
+      setKind(null);
+      file.onchange = async () => {
+        setKind(null);
+        const chosen = file.files[0];
+        if (!chosen) return;
+        try {
+          const type = await identify(chosen);
+          if (chosen === file.files[0]) setKind(type);
+        } catch (e) {
+          if (chosen !== file.files[0]) return;
+          error.textContent = e.message;
+          error.hidden = false;
+        }
+      };
+    } else {
+      toggle.onchange = () => setKind(toggle.checked ? 'encrypted' : 'plain');
+      toggle.onchange();
+    }
     function preview() {
       fields.replaceChildren();
       merged = merge(local, incoming);
@@ -267,6 +328,8 @@ const Easy2FABackup = (() => {
     submit.onclick = async () => {
       error.hidden = true;
       submit.disabled = true;
+      const control = file || toggle;
+      control.disabled = true;
       try {
         if (incoming) {
           const replace = mode.value === 'replace';
@@ -275,9 +338,9 @@ const Easy2FABackup = (() => {
           location.reload();
           return;
         }
-        if (!password.value) throw Error('请输入备份密码');
+        if (kind === 'encrypted' && !password.value) throw Error('请输入备份密码');
         if (restore) {
-          const data = await decrypt(file.files[0], password.value);
+          const data = kind === 'encrypted' ? await decrypt(file.files[0], password.value) : await readPlain(file.files[0]);
           if (!dlg.open) return;
           incoming = validate(data, b32decode);
           password.value = '';
@@ -285,27 +348,29 @@ const Easy2FABackup = (() => {
         } else {
           const data = selected();
           if (!data.sections.length) throw Error('请至少选择一个分组或环境');
-          if (password.value.length < 12) throw Error('备份密码至少需要 12 个字符');
-          if (password.value !== repeat.value) throw Error('两次输入的密码不一致');
-          const blob = await encrypt(validate(data, b32decode), password.value);
+          const encrypted = kind === 'encrypted';
+          if (encrypted && password.value.length < 12) throw Error('备份密码至少需要 12 个字符');
+          if (encrypted && password.value !== repeat.value) throw Error('两次输入的密码不一致');
+          validate(data, b32decode);
+          const blob = encrypted ? await encrypt(data, password.value) : plainBackup(data);
           if (!dlg.open) return;
           if (blob.size > limit) throw Error('文件超过 16 MB，请分组导出');
           const link = el('a');
           link.href = URL.createObjectURL(blob);
-          link.download = 'Easy2FA-' + (data.full ? 'full-' : 'partial-') + new Date().toISOString().slice(0, 10) + '.2fa';
+          link.download = 'Easy2FA-' + (encrypted ? 'encrypted-' : 'plain-') + (data.full ? 'full-' : 'partial-') + new Date().toISOString().slice(0, 10) + '.2fa';
           link.click();
           setTimeout(() => URL.revokeObjectURL(link.href), 60000);
           dlg.close();
-          toast('已请求下载加密备份，请检查下载目录');
+          toast('已请求下载' + (encrypted ? '加密' : '普通') + '备份，请检查下载目录');
         }
       } catch (e) {
         error.textContent = e.message;
         error.hidden = false;
-      } finally { submit.disabled = false; }
+      } finally { control.disabled = false; submit.disabled = false; }
     };
     root.append(dlg);
     dlg.showModal();
-    (file || password).focus({ preventScroll: true });
+    (file || toggle).focus({ preventScroll: true });
   }
   return { open };
 })();

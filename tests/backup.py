@@ -31,11 +31,16 @@ def reload_click(p, button):
         button.click()
     p.wait_for_selector('#nMore')
 
-def preview(p, path, wrong=False):
+def preview(p, path, encrypted=False):
     dlg = menu(p, 'restore')
     dlg.locator('input[type=file]').set_input_files(path)
     pw = dlg.locator('input[type=password]')
-    if wrong:
+    if not encrypted:
+        dlg.locator('.n-primary').click()
+        dlg.locator('select').wait_for()
+        assert not pw.count()
+        return dlg
+    if encrypted:
         before = state(p)
         pw.fill('wrong-password')
         dlg.locator('.n-primary').click()
@@ -64,14 +69,17 @@ with sync_playwright() as driver, TemporaryDirectory() as folder:
             dlg.locator('.backup-options > label input').uncheck()
             dlg.locator('.backup-tree > div').first.get_by_text('预发').click()
             assert '1 个账号' in dlg.locator('[role=status]').inner_text()
-        for field in dlg.locator('input[type=password]').all():
-            field.fill(PASSWORD)
+        assert not dlg.locator('input[type=password]:visible').count()
+        if not partial:
+            dlg.get_by_label('加密备份', exact=True).check()
+            for field in dlg.locator('input[type=password]').all():
+                field.fill(PASSWORD)
         with old.expect_download() as download:
             dlg.locator('.n-primary').click()
         path = Path(folder) / download.value.suggested_filename
         download.value.save_as(path)
-        assert b'MZXW6YTBOI' not in path.read_bytes()
-        dlg = preview(fresh, path, wrong=not partial)
+        assert (b'MZXW6YTBOI' in path.read_bytes()) == partial
+        dlg = preview(fresh, path, encrypted=not partial)
         if partial:
             assert dlg.locator('option').count() == 1
             reload_click(fresh, dlg.locator('.n-primary'))
