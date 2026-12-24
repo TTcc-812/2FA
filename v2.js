@@ -229,6 +229,7 @@
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     swap: '<path d="M7 7h13l-4-4M17 17H4l4 4"/>',
     bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>',
+    download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
     upload: '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
@@ -257,8 +258,11 @@
         <button type="button" class="n-btn n-icon" id="nMore" aria-haspopup="menu" aria-expanded="false" title="更多">${svg('more', 18)}</button>
         <div class="n-menu" id="nMoreMenu" role="menu" hidden>
           <button type="button" role="menuitem" data-act="quick">${svg('bolt')}临时出码（不保存）</button>
-          <button type="button" role="menuitem" data-act="bulk">${svg('upload')}批量导入</button>
-          <button type="button" role="menuitem" data-act="export">${svg('copy')}复制全部书签链接</button>
+          <button type="button" role="menuitem" data-act="bulk">${svg('upload')}批量导入密钥</button>
+          <hr>
+          <button type="button" role="menuitem" data-act="export">${svg('upload')}导出备份</button>
+          <button type="button" role="menuitem" data-act="restore">${svg('download')}恢复备份</button>
+          <hr>
           <button type="button" role="menuitem" data-act="envs">${svg('list')}管理环境（每个分组各自的）</button>
           <hr>
           <button type="button" role="menuitem" data-act="clear" class="n-menu-danger">${svg('trash')}清空全部账号</button>
@@ -296,7 +300,7 @@
     <div class="n-dlg-head"><h3 id="nDlgAddTitle">添加账号</h3><button type="button" class="n-act" data-close aria-label="关闭">${svg('x')}</button></div>
     <div class="n-tabs" role="tablist">
       <button type="button" class="n-tab" data-tab="one" role="tab">单个添加</button>
-      <button type="button" class="n-tab" data-tab="bulk" role="tab">批量导入</button>
+      <button type="button" class="n-tab" data-tab="bulk" role="tab">批量导入密钥</button>
       <button type="button" class="n-tab" data-tab="quick" role="tab">临时出码</button>
     </div>
     <div data-pane="one">
@@ -312,7 +316,7 @@
     </div>
     <div data-pane="bulk">
       <div class="n-dlg-body">
-        <div class="n-field"><label for="nBulk">每行一个</label><textarea class="n-input" id="nBulk" rows="6" placeholder="密钥&#10;otpauth://totp/GitHub?secret=…&#10;#secret=xxx&amp;label=名称" spellcheck="false"></textarea></div>
+        <div class="n-field"><label for="nBulk">每行一个密钥、otpauth 链接或旧书签链接</label><textarea class="n-input" id="nBulk" rows="6" placeholder="密钥&#10;otpauth://totp/GitHub?secret=…&#10;#secret=xxx&amp;label=名称" spellcheck="false"></textarea></div>
         <div class="n-field"><div class="n-label">导入到分组</div><div class="n-chips" id="nBulkGroup" role="radiogroup" aria-label="导入到分组"></div></div>
         <div class="n-field"><div class="n-label">环境（不标记时，名称带「测试」的会自动标成测试）</div><div class="n-chips" id="nBulkEnv" role="radiogroup" aria-label="环境"></div></div>
         <div class="n-err" id="nBulkErr" hidden></div>
@@ -783,7 +787,7 @@
     if (!accounts.length) {
       list.appendChild(emptyState('还没有账号', '粘贴密钥或 otpauth:// 链接就能添加，数据只保存在本机浏览器。', [
         ['添加第一个账号', () => openAdd('one'), true],
-        ['批量导入', () => openAdd('bulk')],
+        ['批量导入密钥', () => openAdd('bulk')],
         ['临时出码', () => openAdd('quick')],
       ]));
     } else if (secs) {
@@ -1027,14 +1031,10 @@
     if (act === 'envs') openEnvMgr(currentGroupId());
     else if (act === 'quick') openAdd('quick');
     else if (act === 'bulk') openAdd('bulk');
-    else if (act === 'export') {
-      if (!accounts.length) { toast('还没有账号', true); return; }
-      copyText(accounts.map(bookmarkUrl).join('\n'))
-        .then(() => toast('已复制 ' + accounts.length + ' 个账号的书签链接（含密钥，请妥善保存）'))
-        .catch(() => toast('复制失败，请检查剪贴板权限', true));
-    } else if (act === 'clear') {
+    else if (act === 'export' || act === 'restore') openBackup(act);
+    else if (act === 'clear') {
       if (!accounts.length) { toast('列表已经是空的'); return; }
-      if (!confirm('确定清空全部 ' + accounts.length + ' 个账号？此操作不可撤销，建议先「复制全部书签链接」备份。')) return;
+      if (!confirm('确定清空全部 ' + accounts.length + ' 个账号？此操作不可撤销，建议先「导出备份」。')) return;
       accounts = []; saveBoard(); render(); toast('已清空');
     }
   };
@@ -1223,7 +1223,7 @@
       b.setAttribute('aria-selected', String(on));
     }
     for (const p of dlgAdd.querySelectorAll('[data-pane]')) p.hidden = p.dataset.pane !== tab;
-    $('nDlgAddTitle').textContent = { one: '添加账号', bulk: '批量导入', quick: '临时出码' }[tab];
+    $('nDlgAddTitle').textContent = { one: '添加账号', bulk: '批量导入密钥', quick: '临时出码' }[tab];
     const focus = { one: 'nAddLabel', bulk: 'nBulk', quick: 'nQuickSecret' }[tab];
     setTimeout(() => $(focus).focus(), 0);
   }
@@ -1401,6 +1401,20 @@
   tick();
   // 电脑上打开即聚焦搜索框：直接打字 + Enter 就能复制（手机不自动聚焦，避免弹出键盘）
   if (!location.hash && window.matchMedia('(hover: hover) and (pointer: fine)').matches) qInput.focus();
+
+  function openBackup(action) {
+    Easy2FABackup.open(action, {
+      root, el, b32decode, toast,
+      groups, accounts, envsOf, gid,
+      prefs: { filter, sort, mask, envBy }
+    });
+  }
+  let pending;
+  try {
+    pending = sessionStorage.getItem('simple2fa.openBackup');
+    sessionStorage.removeItem('simple2fa.openBackup');
+  } catch (_) {}
+  if (pending === 'export' || pending === 'restore') openBackup(pending);
 
   // 兼容旧版书签链接：#secret=xxx&label=yyy 打开即出码
   (function loadHash() {

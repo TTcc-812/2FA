@@ -11,10 +11,10 @@
 <link rel="stylesheet" href="./style.css">
 <link rel="stylesheet" href="./v2.css">
 <script>
-  /* 新旧界面切换：默认旧版；localStorage simple2fa.ui = "v2" 时用新版。提前设置避免闪烁。 */
+  /* 新旧界面切换：默认新版；仅明确选择过旧版时使用旧版。提前设置避免闪烁。 */
   (function () {
-    var ui = 'v1';
-    try { if (localStorage.getItem('simple2fa.ui') === 'v2') ui = 'v2'; } catch (e) {}
+    var ui = 'v2';
+    try { if (localStorage.getItem('simple2fa.ui') === 'v1') ui = 'v1'; } catch (e) {}
     document.documentElement.setAttribute('data-ui', ui);
   })();
 </script>
@@ -92,14 +92,15 @@
     </div>
 
     <div class="block">
-      <div class="section-title">批量导入（可选）</div>
+      <div class="section-title">批量导入密钥（可选）</div>
       <div class="field" style="margin-bottom:10px">
         <label>每行一个密钥或链接</label>
         <textarea id="bulk" placeholder="每行一个：密钥 或 #secret=xxx&label=名称 或完整链接" spellcheck="false"></textarea>
       </div>
       <div class="row">
-        <button type="button" id="btnImport">批量导入</button>
-        <button type="button" id="btnExport">导出全部链接</button>
+        <button type="button" id="btnImport">批量导入密钥</button>
+        <button type="button" id="btnExport">导出备份</button>
+        <button type="button" id="btnRestore">恢复备份</button>
         <button type="button" class="danger" id="btnClear">清空看板</button>
       </div>
     </div>
@@ -145,6 +146,7 @@
   </div>
 </div>
 
+<script src="./backup.js"></script>
 <script>
   /* 只加载当前界面的脚本：旧版 app.js 或新版 v2.js（两者共用同一份本地数据） */
   (function () {
