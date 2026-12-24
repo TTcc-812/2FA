@@ -605,11 +605,16 @@
     show($('boardMsg'), n ? ('已导入 ' + n + ' 个账号') : '没有识别到新账号', !n);
   };
 
-  $('btnExport').onclick = async () => {
-    const text = accounts.map(bookmarkUrl).join('\n');
-    await copyText(text || '');
-    show($('boardMsg'), accounts.length ? '已复制全部书签链接' : '看板为空', !accounts.length);
-  };
+  // 分组环境由新版管理，两个界面共用同一个备份流程。
+  function openBackup(action) {
+    try {
+      sessionStorage.setItem('simple2fa.openBackup', action);
+      localStorage.setItem('simple2fa.ui', 'v2');
+      location.reload();
+    } catch (_) { show($('boardMsg'), '请允许网站使用本地存储', true); }
+  }
+  $('btnExport').onclick = () => openBackup('export');
+  $('btnRestore').onclick = () => openBackup('restore');
 
   $('btnClear').onclick = () => {
     if (!accounts.length) { show($('boardMsg'), '看板已空'); return; }
